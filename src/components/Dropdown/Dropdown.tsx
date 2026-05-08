@@ -1,6 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Radix from '@radix-ui/react-dropdown-menu';
 import gsap from 'gsap';
+import {
+  apiRequest,
+  type RequestOptions,
+  type ApiResponse,
+  type ApiError,
+} from '../../lib/request';
 
 // ─── DropdownTrigger ────────────────────────────────────────────────────────
 // Use this (or any native element / React.forwardRef component) as the trigger prop.
@@ -51,14 +57,22 @@ export const DropdownLabel = ({ children, className = '' }: DropdownLabelProps) 
 
 // ─── DropdownItem ───────────────────────────────────────────────────────────
 
-export interface DropdownItemProps {
+export interface DropdownItemProps<TBody = unknown, TResponse = unknown> {
   children: React.ReactNode;
   icon?: React.ReactElement;
   rightElement?: React.ReactElement;
   destructive?: boolean;
   disabled?: boolean;
-  onClick?: () => void;
+  onClick?: (e: Event) => void;
   className?: string;
+  /** URL passed to apiRequest. Omit to disable the request behavior. */
+  url?: string;
+  /** Every option apiRequest supports: method, body, headers, mergeHeaders,
+   *  timeout, signal, baseUrl, params, parseJson. */
+  requestOptions?: RequestOptions<TBody>;
+  onSuccess?: (res: ApiResponse<TResponse>) => void;
+  onApiError?: (err: ApiError) => void;
+  onActionError?: (err: unknown) => void;
 }
 
 export const DropdownItem = ({
@@ -69,21 +83,46 @@ export const DropdownItem = ({
   disabled = false,
   onClick,
   className = '',
-}: DropdownItemProps) => (
-  <Radix.Item
-    disabled={disabled}
-    onSelect={onClick}
-    className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer select-none outline-none ${
-      destructive
-        ? 'text-red-500 data-highlighted:bg-red-50'
-        : 'text-gray-900 data-highlighted:bg-gray-50'
-    } data-disabled:opacity-40 data-disabled:pointer-events-none ${className}`}
-  >
-    {icon && <span className="shrink-0 text-current">{icon}</span>}
-    <span className="flex-1">{children}</span>
-    {rightElement && <span className="shrink-0 text-gray-400">{rightElement}</span>}
-  </Radix.Item>
-);
+  url,
+  requestOptions,
+  onSuccess,
+  onApiError,
+  onActionError,
+}: DropdownItemProps) => {
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const handleSelect = (e: Event) => {
+    void (async () => {
+      setIsLoading(true);
+      try {
+        onClick?.(e);
+        if (url) {
+          const result = await apiRequest(url, requestOptions);
+          if (result.ok) onSuccess?.(result);
+          else onApiError?.(result);
+        }
+      } catch (error: unknown) {
+        onActionError?.(error);
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+  };
+  return (
+    <Radix.Item
+      disabled={disabled || isLoading}
+      onSelect={handleSelect}
+      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer select-none outline-none ${
+        destructive
+          ? 'text-red-500 data-highlighted:bg-red-50'
+          : 'text-gray-900 data-highlighted:bg-gray-50'
+      } data-disabled:opacity-40 data-disabled:pointer-events-none ${className}`}
+    >
+      {icon && <span className="shrink-0 text-current">{icon}</span>}
+      <span className="flex-1">{children}</span>
+      {rightElement && <span className="shrink-0 text-gray-400">{rightElement}</span>}
+    </Radix.Item>
+  );
+};
 
 // ─── DropdownMenu ───────────────────────────────────────────────────────────
 

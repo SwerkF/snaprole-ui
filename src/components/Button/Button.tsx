@@ -24,7 +24,8 @@ export interface ButtonProps<TBody = unknown, TResponse = unknown> {
    *  timeout, signal, baseUrl, params, parseJson. */
   requestOptions?: RequestOptions<TBody>;
   onSuccess?: (res: ApiResponse<TResponse>) => void;
-  onError?: (err: ApiError) => void;
+  onApiError?: (err: ApiError) => void;
+  onActionError?: (err: unknown) => void;
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -40,7 +41,8 @@ export const Button = ({
   loadingIconSize = 40,
   requestOptions,
   onSuccess,
-  onError,
+  onApiError,
+  onActionError,
   onClick,
 }: ButtonProps) => {
   const v = variantConfig[variant];
@@ -55,21 +57,18 @@ export const Button = ({
       }
       if (url) {
         const result = await apiRequest(url, requestOptions);
-        if (result.ok) {
-          onSuccess?.(result);
-        } else {
-          onError?.(result);
-        }
+        if (result.ok) onSuccess?.(result);
+        else onApiError?.(result);
       }
-    } catch (error) {
-      onError?.(error as ApiError);
+    } catch (error: unknown) {
+     onActionError?.(error);
     } finally {
       setIsLoading(false);
     }
   };
   return (
     <button
-      disabled={disabled}
+      disabled={disabled || isLoading}
       className={`
         inline-flex items-center justify-center rounded-full font-normal
         transition-colors cursor-pointer
@@ -78,7 +77,6 @@ export const Button = ({
         ${s}
         ${fullWidth ? 'w-full' : ''}
         ${className}
-        ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}
       `}
       onClick={handleClick}
     >
