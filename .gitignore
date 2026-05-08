@@ -9,3 +9,4 @@ dist
 _.*
 *storybook.log
 storybook-static
+.env.local

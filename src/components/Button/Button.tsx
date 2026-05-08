@@ -1,12 +1,31 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { variantConfig, sizeConfig } from './buttonConfig';
 import type { ButtonVariant, ButtonSize } from './buttonConfig';
+  import { LoadingIcons, type LoadingIconType } from '../LoadingIcons/LoadingIcons';
+import {
+  apiRequest,
+  type RequestOptions,
+  type ApiResponse,
+  type ApiError,
+} from '../../lib/request';
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps<TBody = unknown, TResponse = unknown> {
   children: React.ReactNode;
   variant?: ButtonVariant;
   size?: ButtonSize;
   fullWidth?: boolean;
+  className?: string;
+  disabled?: boolean;
+  loadingIconType?: LoadingIconType;
+  loadingIconSize?: number;
+  /** URL passed to apiRequest. Omit to disable the request behavior. */
+  url?: string;
+  /** Every option apiRequest supports: method, body, headers, mergeHeaders,
+   *  timeout, signal, baseUrl, params, parseJson. */
+  requestOptions?: RequestOptions<TBody>;
+  onSuccess?: (res: ApiResponse<TResponse>) => void;
+  onError?: (err: ApiError) => void;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 export const Button = ({
@@ -15,12 +34,39 @@ export const Button = ({
   size = 'md',
   fullWidth = false,
   className = '',
-  disabled,
-  ...props
+  disabled = false,
+  url,
+  loadingIconType = 1,
+  loadingIconSize = 40,
+  requestOptions,
+  onSuccess,
+  onError,
+  onClick,
 }: ButtonProps) => {
   const v = variantConfig[variant];
   const s = sizeConfig[size];
+  const [isLoading, setIsLoading] = useState<boolean>(false);
 
+  const handleClick = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    setIsLoading(true);
+    try {
+      if (onClick) {
+        onClick(e);
+      }
+      if (url) {
+        const result = await apiRequest(url, requestOptions);
+        if (result.ok) {
+          onSuccess?.(result);
+        } else {
+          onError?.(result);
+        }
+      }
+    } catch (error) {
+      onError?.(error as ApiError);
+    } finally {
+      setIsLoading(false);
+    }
+  };
   return (
     <button
       disabled={disabled}
@@ -32,10 +78,11 @@ export const Button = ({
         ${s}
         ${fullWidth ? 'w-full' : ''}
         ${className}
+        ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}
       `}
-      {...props}
+      onClick={handleClick}
     >
-      {children}
+      {isLoading ? <LoadingIcons type={loadingIconType} size={loadingIconSize} /> : children}
     </button>
   );
 };

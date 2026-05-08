@@ -42,3 +42,8 @@ export type {
   DropdownSeparatorProps,
   DropdownLabelProps,
 } from "./components/Dropdown/Dropdown";
+export { LoadingIcons } from "./components/LoadingIcons/LoadingIcons";
+export type {
+  LoadingIconsProps,
+  LoadingIconType,
+} from "./components/LoadingIcons/LoadingIcons";
