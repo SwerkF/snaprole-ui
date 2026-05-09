@@ -67,6 +67,8 @@ export interface InputProps
   error?: string;
   leftElement?: React.ReactElement;
   rightElement?: React.ReactElement;
+  /** Ref for the native `<input>` (e.g. programmatic focus from a parent). */
+  inputRef?: React.Ref<HTMLInputElement>;
 }
 
 export const Input = ({
@@ -76,9 +78,11 @@ export const Input = ({
   error,
   leftElement,
   rightElement,
+  inputRef,
   className = '',
   value,
   defaultValue,
+  placeholder,
   onFocus,
   onBlur,
   onChange,
@@ -96,6 +100,9 @@ export const Input = ({
   const isFloating = focused || (currentValue !== '' && currentValue !== undefined);
   const actualType = type === 'password' ? (showPassword ? 'text' : 'password') : type;
   const s = sizeConfig[size];
+  /** Native placeholder sits above the label in z-order; hide it until the label has floated. */
+  const resolvedPlaceholder =
+    label && !isFloating ? undefined : placeholder;
 
   const borderClass = error
     ? 'border-red-400'
@@ -131,6 +138,7 @@ export const Input = ({
           <input
             id={id}
             type={actualType}
+            placeholder={resolvedPlaceholder}
             className={`absolute inset-0 w-full bg-transparent outline-none text-gray-900 font-semibold ${s.inputText} ${
               label && isFloating ? s.inputPt : ''
             }`}
@@ -148,6 +156,7 @@ export const Input = ({
               onChange?.(e);
             }}
             {...props}
+            ref={inputRef}
           />
         </div>
 

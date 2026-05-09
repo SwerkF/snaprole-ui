@@ -51,7 +51,13 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 const DAY_NAMES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+
+type PanelView = 'days' | 'months' | 'years';
+
+const YEARS_PER_PAGE = 12;
 
 function getDaysInMonth(year: number, month: number): number {
   return new Date(year, month + 1, 0).getDate();
@@ -90,6 +96,42 @@ function isDayDisabled(day: number, viewYear: number, viewMonth: number, min?: s
   if (min) { const p = parseISO(min); if (d < new Date(p.year, p.month - 1, p.day)) return true; }
   if (max) { const p = parseISO(max); if (d > new Date(p.year, p.month - 1, p.day)) return true; }
   return false;
+}
+
+function isYearDisabled(year: number, min?: string, max?: string): boolean {
+  const start = new Date(year, 0, 1);
+  const end = new Date(year, 11, 31, 23, 59, 59, 999);
+  if (min) {
+    const p = parseISO(min);
+    const minD = new Date(p.year, p.month - 1, p.day);
+    if (end < minD) return true;
+  }
+  if (max) {
+    const p = parseISO(max);
+    const maxD = new Date(p.year, p.month - 1, p.day);
+    if (start > maxD) return true;
+  }
+  return false;
+}
+
+function isMonthDisabled(year: number, monthIndex: number, min?: string, max?: string): boolean {
+  const start = new Date(year, monthIndex, 1);
+  const end = new Date(year, monthIndex + 1, 0, 23, 59, 59, 999);
+  if (min) {
+    const p = parseISO(min);
+    const minD = new Date(p.year, p.month - 1, p.day);
+    if (end < minD) return true;
+  }
+  if (max) {
+    const p = parseISO(max);
+    const maxD = new Date(p.year, p.month - 1, p.day);
+    if (start > maxD) return true;
+  }
+  return false;
+}
+
+function alignYearPageStart(year: number): number {
+  return Math.floor(year / YEARS_PER_PAGE) * YEARS_PER_PAGE;
 }
 
 const CalendarIcon = () => (
@@ -160,6 +202,17 @@ export const DatePicker = ({
     return new Date().getMonth();
   });
 
+  const [panelView, setPanelView] = useState<PanelView>('days');
+  const [yearPageStart, setYearPageStart] = useState(() =>
+    alignYearPageStart(
+      (() => {
+        const base = (defaultValue ?? '') || (min ?? '');
+        if (base) return parseISO(base).year;
+        return new Date().getFullYear();
+      })()
+    )
+  );
+
   const contentRef = useRef<HTMLDivElement>(null);
   const isFirstRender = useRef(true);
 
@@ -189,6 +242,10 @@ export const DatePicker = ({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) setPanelView('days');
+  }, [isOpen]);
+
   const prevMonth = () => {
     if (viewMonth === 0) { setViewMonth(11); setViewYear((y) => y - 1); }
     else setViewMonth((m) => m - 1);
@@ -198,6 +255,36 @@ export const DatePicker = ({
     if (viewMonth === 11) { setViewMonth(0); setViewYear((y) => y + 1); }
     else setViewMonth((m) => m + 1);
   };
+
+  const goToYearPicker = () => {
+    setYearPageStart(alignYearPageStart(viewYear));
+    setPanelView('years');
+  };
+
+  const navPrev = () => {
+    if (panelView === 'days') prevMonth();
+    else if (panelView === 'months') setViewYear((y) => y - 1);
+    else setYearPageStart((p) => p - YEARS_PER_PAGE);
+  };
+
+  const navNext = () => {
+    if (panelView === 'days') nextMonth();
+    else if (panelView === 'months') setViewYear((y) => y + 1);
+    else setYearPageStart((p) => p + YEARS_PER_PAGE);
+  };
+
+  const navPrevLabel =
+    panelView === 'days'
+      ? 'Previous month'
+      : panelView === 'months'
+        ? 'Previous year'
+        : 'Previous years';
+  const navNextLabel =
+    panelView === 'days'
+      ? 'Next month'
+      : panelView === 'months'
+        ? 'Next year'
+        : 'Next years';
 
   const selectDay = (day: number) => {
     const iso = toISO(viewYear, viewMonth, day);
@@ -288,70 +375,157 @@ export const DatePicker = ({
             }}
             className="z-50 rounded-2xl border border-gray-200 bg-white shadow-sm p-3 w-(--radix-dropdown-menu-trigger-width) min-w-72"
           >
-            {/* Month / Year navigation */}
-            <div className="flex items-center justify-between mb-3">
+            {/* Month / Year / navigation */}
+            <div className="flex items-center justify-between mb-3 gap-1">
               <button
                 type="button"
-                onClick={prevMonth}
-                className="size-7 flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 transition-colors"
-                aria-label="Previous month"
+                onClick={navPrev}
+                className="size-7 shrink-0 flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 transition-colors cursor-pointer"
+                aria-label={navPrevLabel}
               >
                 <ChevronLeftIcon />
               </button>
-              <span className="text-sm font-semibold text-gray-900">
-                {MONTH_NAMES[viewMonth]} {viewYear}
-              </span>
+              {panelView === 'days' && (
+                <button
+                  type="button"
+                  onClick={goToYearPicker}
+                  className="min-w-0 flex-1 text-center text-sm font-semibold text-gray-900 rounded-lg py-1 px-2 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label={`Choose year and month, currently ${MONTH_NAMES[viewMonth]} ${viewYear}`}
+                >
+                  {MONTH_NAMES[viewMonth]} {viewYear}
+                </button>
+              )}
+              {panelView === 'months' && (
+                <button
+                  type="button"
+                  onClick={goToYearPicker}
+                  className="min-w-0 flex-1 text-center text-sm font-semibold text-gray-900 rounded-lg py-1 px-2 hover:bg-gray-100 transition-colors tabular-nums cursor-pointer"
+                  aria-label={`Choose year, currently ${viewYear}`}
+                >
+                  {viewYear}
+                </button>
+              )}
+              {panelView === 'years' && (
+                <span
+                  className="min-w-0 flex-1 text-center text-sm font-semibold text-gray-900 tabular-nums"
+                  aria-live="polite"
+                >
+                  {yearPageStart}–{yearPageStart + YEARS_PER_PAGE - 1}
+                </span>
+              )}
               <button
                 type="button"
-                onClick={nextMonth}
-                className="size-7 flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 transition-colors"
-                aria-label="Next month"
+                onClick={navNext}
+                className="size-7 shrink-0 flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 transition-colors cursor-pointer"
+                aria-label={navNextLabel}
               >
                 <ChevronRightIcon />
               </button>
             </div>
 
-            {/* Day name headers */}
-            <div className="grid grid-cols-7 mb-1">
-              {DAY_NAMES.map((d) => (
-                <div
-                  key={d}
-                  className="flex items-center justify-center h-8 text-[11px] font-medium text-gray-400"
-                >
-                  {d}
-                </div>
-              ))}
-            </div>
-
-            {/* Calendar grid */}
-            <div className="grid grid-cols-7 gap-y-0.5">
-              {calendarDays.map((day, i) => {
-                if (day === null) return <div key={i} />;
-                const sel = isSelected(day);
-                const tod = isToday(day);
-                const dis = isDayDisabled(day, viewYear, viewMonth, min, max);
-                return (
-                  <div key={i} className="flex items-center justify-center">
+            {panelView === 'years' && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {Array.from({ length: YEARS_PER_PAGE }, (_, i) => yearPageStart + i).map((y) => {
+                  const dis = isYearDisabled(y, min, max);
+                  const sel = y === viewYear;
+                  return (
                     <button
+                      key={y}
                       type="button"
                       disabled={dis}
-                      onClick={() => selectDay(day)}
-                      className={`size-8 rounded-full text-sm flex items-center justify-center transition-colors tabular-nums ${
+                      onClick={() => {
+                        setViewYear(y);
+                        setPanelView('months');
+                      }}
+                      className={`h-9 rounded-xl text-sm font-medium tabular-nums transition-colors cursor-pointer disabled:cursor-not-allowed ${
                         sel
-                          ? 'bg-gray-900 text-white font-semibold'
+                          ? 'bg-gray-900 text-white'
                           : dis
-                            ? 'text-gray-300 cursor-not-allowed'
-                            : tod
-                              ? 'text-[#FA8112] font-bold hover:bg-orange-50'
-                              : 'text-gray-700 hover:bg-gray-100 font-medium'
+                            ? 'text-gray-300'
+                            : 'text-gray-700 hover:bg-gray-100'
                       }`}
                     >
-                      {day}
+                      {y}
                     </button>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {panelView === 'months' && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {MONTH_SHORT.map((name, m) => {
+                  const dis = isMonthDisabled(viewYear, m, min, max);
+                  const sel = m === viewMonth;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      disabled={dis}
+                      onClick={() => {
+                        setViewMonth(m);
+                        setPanelView('days');
+                      }}
+                      className={`h-9 rounded-xl text-sm font-medium transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        sel
+                          ? 'bg-gray-900 text-white'
+                          : dis
+                            ? 'text-gray-300'
+                            : 'text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {panelView === 'days' && (
+              <>
+                {/* Day name headers */}
+                <div className="grid grid-cols-7 mb-1">
+                  {DAY_NAMES.map((d) => (
+                    <div
+                      key={d}
+                      className="flex items-center justify-center h-8 text-[11px] font-medium text-gray-400"
+                    >
+                      {d}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Calendar grid */}
+                <div className="grid grid-cols-7 gap-y-0.5">
+                  {calendarDays.map((day, i) => {
+                    if (day === null) return <div key={i} />;
+                    const sel = isSelected(day);
+                    const tod = isToday(day);
+                    const dis = isDayDisabled(day, viewYear, viewMonth, min, max);
+                    return (
+                      <div key={i} className="flex items-center justify-center">
+                        <button
+                          type="button"
+                          disabled={dis}
+                          onClick={() => selectDay(day)}
+                          className={`size-8 rounded-full text-sm flex items-center justify-center transition-colors tabular-nums cursor-pointer disabled:cursor-not-allowed ${
+                            sel
+                              ? 'bg-gray-900 text-white font-semibold'
+                              : dis
+                                ? 'text-gray-300'
+                                : tod
+                                  ? 'text-[#FA8112] font-bold hover:bg-orange-50'
+                                  : 'text-gray-700 hover:bg-gray-100 font-medium'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </Radix.Content>
         </Radix.Portal>
       </Radix.Root>

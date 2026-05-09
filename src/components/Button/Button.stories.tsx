@@ -108,7 +108,7 @@ export const FetchExampleCom: Story = {
             baseUrl: window.location.origin,
           }}
           onSuccess={(res) => {
-            setLast(`Success: HTTP ${res.status} (raw Response in res.data — see console)`);
+            setLast(`Success: HTTP ${res.status} (raw Response in res.data, see console)`);
             console.log('apiRequest success', res);
           }}
           onError={(err: ApiError) => {
