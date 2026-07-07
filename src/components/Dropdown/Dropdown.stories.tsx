@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { Meta, StoryObj } from '@storybook/react';
 import { DropdownMenu, DropdownTrigger, DropdownItem, DropdownSeparator, DropdownLabel } from './Dropdown';
-import type { ApiError } from '../../lib/request';
 
 const ProfileIcon = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -156,56 +155,12 @@ export const MatchTriggerWidth: Story = {
   ),
 };
 
-/**
- * The sign-out item calls `apiRequest` when selected: GET /__proxy
- *
- * - Set `parseJson: false` because the page is HTML, not JSON. With the default
- *   `parseJson: true`, `apiRequest` would return a ParseError after a successful HTTP response.
- * - /__proxy is a local Storybook proxy route (configured in .storybook/main.ts) that forwards
- *   to STORYBOOK_PROXY_TARGET (default: https://example.com), so the browser call stays same-origin.
- */
-export const SignOutWithApi: Story = {
-  render: () => {
-    const [last, setLast] = useState<string>('Open the menu and choose “Sign out (demo API)”.');
-    return (
-      <div>
-        <DropdownMenu trigger={<DropdownTrigger>Account <ChevronDownIcon /></DropdownTrigger>}>
-          <DropdownItem icon={<ProfileIcon />}>Profile</DropdownItem>
-          <DropdownItem icon={<SettingsIcon />}>Settings</DropdownItem>
-          <DropdownSeparator />
-          <DropdownItem
-            icon={<LogOutIcon />}
-            destructive
-            url="/__proxy"
-            requestOptions={{
-              method: 'GET',
-              parseJson: false,
-              baseUrl: window.location.origin,
-            }}
-            onSuccess={(res) => {
-              setLast(`Success: HTTP ${res.status} (raw Response in res.data, see console)`);
-              console.log('apiRequest success', res);
-            }}
-            onApiError={(err: ApiError) => {
-              setLast(`${err.name}: ${err.message}`);
-              console.error('apiRequest error', err);
-            }}
-          >
-            Sign out (demo API)
-          </DropdownItem>
-        </DropdownMenu>
-        <p
-          style={{
-            marginTop: 16,
-            fontSize: 13,
-            color: '#666',
-            lineHeight: 1.5,
-            maxWidth: 360,
-          }}
-        >
-          {last}
-        </p>
-      </div>
-    );
-  },
+export const WithLoading: Story = {
+  render: () => (
+    <DropdownMenu trigger={<DropdownTrigger>Open menu <ChevronDownIcon /></DropdownTrigger>}>
+      <DropdownItem isLoading>Option A</DropdownItem>
+      <DropdownItem isLoading loadingIconType={2} loadingIconSize={20}>Option B</DropdownItem>
+      <DropdownItem isLoading loadingIconType={3} loadingIconSize={20}>Option C</DropdownItem>
+    </DropdownMenu>
+  ),
 };

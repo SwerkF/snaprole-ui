@@ -117,3 +117,15 @@ export const PasswordWithError: Story = {
     error: 'Password must be at least 8 characters.',
   },
 };
+
+const roleSuggestions = ['Actor', 'Director', 'Producer', 'Cinematographer', 'Screenwriter'];
+
+export const WithInlineAutocomplete: Story = {
+  args: {
+    label: 'Role',
+    type: 'text',
+    placeholder: 'Type a role, Tab to complete',
+    autocompleteSuggestions: roleSuggestions,
+    leftElement: <UserIcon />,
+  },
+};

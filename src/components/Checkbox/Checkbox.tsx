@@ -38,6 +38,7 @@ const sizeConfig: Record<CheckboxSize, {
 
 const CheckIcon = ({ size }: { size: number }) => (
   <svg
+    className="block shrink-0"
     width={size}
     height={size}
     viewBox="0 0 24 24"
@@ -46,6 +47,7 @@ const CheckIcon = ({ size }: { size: number }) => (
     strokeWidth="2.5"
     strokeLinecap="round"
     strokeLinejoin="round"
+    aria-hidden
   >
     <path d="M5 13l4 4L19 7" />
   </svg>
@@ -84,7 +86,7 @@ export const Checkbox = ({
       } ${className}`}
     >
       <div
-        className={`relative shrink-0 ${s.box} ${s.radius} transition-colors flex items-center justify-center ${
+        className={`relative shrink-0 overflow-hidden ${s.box} ${s.radius} transition-colors ${
           isChecked ? 'bg-gray-900' : 'bg-gray-100'
         }`}
       >
@@ -100,11 +102,14 @@ export const Checkbox = ({
           }}
           {...props}
         />
-        {isChecked && (
-          <span className="text-white">
-            <CheckIcon size={s.check} />
-          </span>
-        )}
+        <span
+          className={`pointer-events-none absolute inset-0 flex items-center justify-center text-white transition-opacity ${
+            isChecked ? 'opacity-100' : 'opacity-0'
+          }`}
+          aria-hidden
+        >
+          <CheckIcon size={s.check} />
+        </span>
       </div>
 
       {(label || hint) && (

@@ -2,12 +2,6 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { createPortal } from 'react-dom';
 import type { KeyboardShortcut } from '../../lib/keyboardShortcut';
 import { useKeyboardShortcut } from '../../lib/useKeyboardShortcut';
-import {
-  apiRequest,
-  type ApiError,
-  type ApiResponse,
-  type RequestOptions,
-} from '../../lib/request';
 import { Skeleton } from '../Skeleton/Skeleton';
 import { Input, type InputSize } from './Input';
 
@@ -57,15 +51,31 @@ export function defaultParseSelectOptions(data: unknown): SelectOption[] {
   });
 }
 
-export interface SelectInputProps<TBody = unknown, TResponse = unknown> {
+/** Default case-insensitive match on option `label`. */
+export function defaultFilterSelectOption(option: SelectOption, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return option.label.toLowerCase().includes(q);
+}
+
+export interface SelectInputProps {
   label?: string;
   size?: SelectSize;
   error?: string;
   leftElement?: React.ReactElement;
-  /**
-   * Local options when not using `optionsUrl`. Ignored when `optionsUrl` is set (use API-only options).
-   */
+  isLoading?: boolean;
+  isLoadingMore?: boolean;
+  // isHasMore?: boolean;
+  /** Option list supplied by the parent (static or from an API). */
   options?: SelectOption[];
+  /**
+   * When true, narrows `options` by the typed query inside the component.
+   * Set false when the parent updates `options` (remote search, custom filtering).
+   * Default: true.
+   */
+  filterOptions?: boolean;
+  /** Override default label matching used when `filterOptions` is true. */
+  filterOption?: (option: SelectOption, query: string) => boolean;
   /** Native input placeholder (e.g. type to filter). */
   placeholder?: string;
   /** Optional small heading above the option list when it is open. */
@@ -85,46 +95,146 @@ export interface SelectInputProps<TBody = unknown, TResponse = unknown> {
   onChange?: (value: string) => void;
   disabled?: boolean;
   className?: string;
-
   /**
-   * When set, options come only from `apiRequest` (same pattern as `Button`’s `url`).
-   * The `options` prop is ignored. Search is debounced and sent as `searchParam`.
+   * Debounces `onChange` while typing (e.g. remote search). The field text updates immediately;
+   * use `0` to call `onChange` on every keystroke. Selection still notifies `onChange` immediately.
    */
-  optionsUrl?: string;
-  /** Passed through to `apiRequest` (method, headers, body, baseUrl, parseJson, …). */
-  optionsRequestOptions?: RequestOptions<TBody>;
-  /** Query param name for the debounced search string. Default: `q`. */
-  searchParam?: string;
-  /** Debounce before calling `optionsUrl` after typing (ms). Default: 300. */
   searchDebounceMs?: number;
-  /** Map JSON response body to options. Default: {@link defaultParseSelectOptions}. */
   parseOptions?: (data: unknown) => SelectOption[];
-  /**
-   * When using `optionsUrl`, use this for wrapped APIs (e.g. `{ items, total }`).
-   * If `hasMore` is omitted, it defaults to `options.length >= optionsPageSize`.
-   */
-  parseOptionsResponse?: (data: unknown) => {
-    options: SelectOption[];
-    hasMore?: boolean;
-  };
-  /** Sent as `limitParam` for paginated `optionsUrl` requests. Default: 50. */
-  optionsPageSize?: number;
-  /** Query param for result offset (next page). Default: `offset`. */
-  offsetParam?: string;
-  /** Query param for page size. Default: `limit`. */
-  limitParam?: string;
   /**
    * Classes for the options panel (rendered in a `document.body` portal, `position: fixed`).
    * Defaults include border/shadow and `max-h-60 overflow-y-auto`. Override for height/z-index.
    */
   listClassName?: string;
-  onOptionsSuccess?: (res: ApiResponse<TResponse>) => void;
-  onOptionsApiError?: (err: ApiError) => void;
 }
 
 const BLUR_CLOSE_MS = 180;
 /** Distance from bottom of the option list to trigger loading the next remote page. */
 const REMOTE_SCROLL_LOAD_THRESHOLD_PX = 56;
+
+const DEFAULT_LIST_PANEL_CLASS = [
+  'z-[10000] box-border',
+  'rounded-2xl border border-gray-200 bg-white p-2 shadow-lg',
+  'min-h-0 min-w-0 overflow-y-auto overscroll-contain touch-pan-y',
+].join(' ');
+
+type SelectListCoords = {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+};
+
+const SelectInputOptionsSkeleton = () => (
+  <div className="flex flex-col gap-2 px-2 py-3" aria-busy aria-label="Loading options">
+    <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
+    <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
+    <Skeleton variant="text" className="h-9 w-5/6 rounded-xl" animation="shimmer" />
+  </div>
+);
+
+const SelectInputLoadMoreSkeleton = () => (
+  <div className="px-2 py-1.5" aria-busy aria-label="Loading more options">
+    <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
+  </div>
+);
+
+interface SelectInputListItemProps {
+  option: SelectOption;
+  selected: boolean;
+  onSelect: (option: SelectOption) => void;
+}
+
+const SelectInputListItem = ({ option, selected, onSelect }: SelectInputListItemProps) => (
+  <button
+    type="button"
+    role="option"
+    aria-selected={selected}
+    onMouseDown={(e) => e.preventDefault()}
+    onClick={() => onSelect(option)}
+    className="flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer select-none outline-none text-left text-gray-900 hover:bg-gray-50 focus-visible:bg-gray-50"
+  >
+    <span className="flex-1">{option.label}</span>
+    {selected && (
+      <span className="shrink-0 text-gray-700">
+        <CheckIcon />
+      </span>
+    )}
+  </button>
+);
+
+interface SelectInputListDropdownProps {
+  listId: string;
+  listScrollRef: React.RefObject<HTMLDivElement | null>;
+  coords: SelectListCoords;
+  listPanelClassName: string;
+  listHeading?: string;
+  showOptionsSkeleton: boolean;
+  options: SelectOption[];
+  emptyMessage?: string;
+  currentValue: string;
+  isLoadingMore: boolean;
+  onScroll: (e: React.UIEvent<HTMLDivElement>) => void;
+  onSelectOption: (option: SelectOption) => void;
+}
+
+const SelectInputListDropdown = ({
+  listId,
+  listScrollRef,
+  coords,
+  listPanelClassName,
+  listHeading,
+  showOptionsSkeleton,
+  options,
+  emptyMessage = 'No results',
+  currentValue,
+  isLoadingMore,
+  onScroll,
+  onSelectOption,
+}: SelectInputListDropdownProps) => {
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      id={listId}
+      ref={listScrollRef}
+      role="listbox"
+      onScroll={onScroll}
+      style={{
+        position: 'fixed',
+        top: coords.top,
+        left: coords.left,
+        width: coords.width,
+        maxHeight: coords.maxHeight,
+      }}
+      className={listPanelClassName}
+    >
+      {listHeading && (
+        <p className="px-3 pt-1 pb-2 text-[10px] font-medium text-gray-400 uppercase tracking-wide">
+          {listHeading}
+        </p>
+      )}
+      {showOptionsSkeleton ? (
+        <SelectInputOptionsSkeleton />
+      ) : options.length === 0 ? (
+        <p className="px-3 py-2.5 text-sm text-gray-400">{emptyMessage}</p>
+      ) : (
+        <>
+          {options.map((opt) => (
+            <SelectInputListItem
+              key={opt.value}
+              option={opt}
+              selected={currentValue === opt.value}
+              onSelect={onSelectOption}
+            />
+          ))}
+          {isLoadingMore && <SelectInputLoadMoreSkeleton />}
+        </>
+      )}
+    </div>,
+    document.body
+  );
+};
 
 export const SelectInput = ({
   label,
@@ -132,6 +242,8 @@ export const SelectInput = ({
   error,
   leftElement,
   options = [],
+  filterOptions = true,
+  filterOption = defaultFilterSelectOption,
   placeholder,
   listHeading,
   showChevron = true,
@@ -140,169 +252,63 @@ export const SelectInput = ({
   value: valueProp,
   onChange,
   disabled = false,
+  isLoading = false,
+  isLoadingMore = false,
   className = '',
-  optionsUrl,
-  optionsRequestOptions,
-  searchParam = 'q',
-  searchDebounceMs = 300,
+  searchDebounceMs = 0,
   parseOptions = defaultParseSelectOptions,
-  parseOptionsResponse,
-  optionsPageSize = 5,
-  offsetParam = 'offset',
-  limitParam = 'limit',
   listClassName,
-  onOptionsSuccess,
-  onOptionsApiError,
 }: SelectInputProps) => {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const blurCloseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const optionsRequestOptionsRef = useRef(optionsRequestOptions);
-  optionsRequestOptionsRef.current = optionsRequestOptions;
   const parseOptionsRef = useRef(parseOptions);
   parseOptionsRef.current = parseOptions;
-  const onOptionsSuccessRef = useRef(onOptionsSuccess);
-  onOptionsSuccessRef.current = onOptionsSuccess;
-  const onOptionsApiErrorRef = useRef(onOptionsApiError);
-  onOptionsApiErrorRef.current = onOptionsApiError;
-  const parseOptionsResponseRef = useRef(parseOptionsResponse);
-  parseOptionsResponseRef.current = parseOptionsResponse;
-
-  const searchGenerationRef = useRef(0);
   const anchorRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef('');
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [inputFocused, setInputFocused] = useState(false);
   const [internalValue, setInternalValue] = useState<string>(valueProp ?? '');
-  const [remoteOptions, setRemoteOptions] = useState<SelectOption[]>([]);
-  const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteLoadingMore, setRemoteLoadingMore] = useState(false);
-  const [remoteHasMore, setRemoteHasMore] = useState(false);
-  const [remoteError, setRemoteError] = useState<string | null>(null);
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   /** Viewport-fixed coordinates for the portaled option list (avoids parent overflow + scroll growth). */
-  const [listCoords, setListCoords] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
+  const [listCoords, setListCoords] = useState<SelectListCoords | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
 
   const isControlled = valueProp !== undefined;
   const currentValue = isControlled ? valueProp : internalValue;
 
-  const remoteOptionsRef = useRef(remoteOptions);
-  remoteOptionsRef.current = remoteOptions;
+  const listOptions = useMemo(() => {
+    if (!filterOptions) return options;
 
-  const resolveRemotePage = useCallback((data: unknown): { options: SelectOption[]; hasMore: boolean } => {
-    const custom = parseOptionsResponseRef.current;
-    if (custom) {
-      const r = custom(data);
-      return {
-        options: r.options,
-        hasMore: r.hasMore ?? r.options.length >= optionsPageSize,
-      };
+    const filtered = options.filter((opt) => filterOption(opt, query));
+
+    if (!currentValue) return filtered;
+
+    const selected = options.find((opt) => opt.value === currentValue);
+    if (selected && !filtered.some((opt) => opt.value === currentValue)) {
+      return [selected, ...filtered];
     }
-    const opts = parseOptionsRef.current(data);
-    return { options: opts, hasMore: opts.length >= optionsPageSize };
-  }, [optionsPageSize]);
 
-  const loadMoreRemote = useCallback(async () => {
-    if (!optionsUrl) return;
-    if (!remoteHasMore || remoteLoading || remoteLoadingMore) return;
-
-    const gen = searchGenerationRef.current;
-    const offset = remoteOptionsRef.current.length;
-
-    setRemoteLoadingMore(true);
-
-    const ro = optionsRequestOptionsRef.current;
-    const params = {
-      ...(ro?.params ?? {}),
-      [searchParam]: debouncedSearch,
-      [offsetParam]: offset,
-      [limitParam]: optionsPageSize,
-    };
-
-    try {
-      const result = await apiRequest(optionsUrl, {
-        ...ro,
-        params,
-      });
-
-      if (gen !== searchGenerationRef.current) return;
-
-      if (result.ok) {
-        const page = resolveRemotePage(result.data);
-        const prev = remoteOptionsRef.current;
-        const seen = new Set(prev.map((o) => o.value));
-        const next: SelectOption[] = [...prev];
-        let added = 0;
-        for (const o of page.options) {
-          if (!seen.has(o.value)) {
-            seen.add(o.value);
-            next.push(o);
-            added++;
-          }
-        }
-        setRemoteOptions(next);
-        /**
-         * APIs that ignore `offset`/`limit` may return the same page again; dedupe yields 0 new rows
-         * but `hasMore` from length>=pageSize would stay true forever. Stop when nothing new arrives.
-         */
-        const stillMore =
-          added > 0 && page.hasMore && page.options.length > 0;
-        setRemoteHasMore(stillMore);
-        onOptionsSuccessRef.current?.(result as ApiResponse<unknown>);
-      } else if (result.name !== 'AbortError') {
-        onOptionsApiErrorRef.current?.(result);
-      }
-    } finally {
-      if (gen === searchGenerationRef.current) {
-        setRemoteLoadingMore(false);
-      }
-    }
-  }, [
-    optionsUrl,
-    remoteHasMore,
-    remoteLoading,
-    remoteLoadingMore,
-    debouncedSearch,
-    searchParam,
-    offsetParam,
-    limitParam,
-    optionsPageSize,
-    resolveRemotePage,
-  ]);
-
-  const scrollGuardRef = useRef({
-    remoteMode: false,
-    remoteLoading: false,
-    remoteLoadingMore: false,
-    remoteHasMore: false,
-  });
-  scrollGuardRef.current = {
-    remoteMode: Boolean(optionsUrl),
-    remoteLoading,
-    remoteLoadingMore,
-    remoteHasMore,
-  };
+    return filtered;
+  }, [options, query, filterOptions, filterOption, currentValue]);
 
   const handleListScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
-      const g = scrollGuardRef.current;
-      if (!g.remoteMode || g.remoteLoading || g.remoteLoadingMore || !g.remoteHasMore) return;
+      if (!isLoadingMore) return;
       const el = e.currentTarget;
       if (
         el.scrollHeight - el.scrollTop - el.clientHeight <
         REMOTE_SCROLL_LOAD_THRESHOLD_PX
       ) {
-        void loadMoreRemote();
+        // void loadMoreRemote();
       }
     },
-    [loadMoreRemote]
+    [isLoadingMore]
   );
 
   const clearBlurClose = useCallback(() => {
@@ -312,106 +318,33 @@ export const SelectInput = ({
     }
   }, []);
 
-  useEffect(() => () => clearBlurClose(), [clearBlurClose]);
+  const clearSearchDebounce = useCallback(() => {
+    if (searchDebounceRef.current !== null) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    setIsSearching(false);
+  }, []);
+
+  const flushSearchDebounce = useCallback(() => {
+    if (searchDebounceRef.current === null) return;
+    clearSearchDebounce();
+    onChangeRef.current?.(queryRef.current);
+  }, [clearSearchDebounce]);
+
+  useEffect(() => () => {
+    clearBlurClose();
+    clearSearchDebounce();
+  }, [clearBlurClose, clearSearchDebounce]);
 
   useEffect(() => {
     if (disabled) setInputFocused(false);
   }, [disabled]);
 
-  /** When remote mode turns on/off, reset remote state; sync search once when enabling. */
-  useEffect(() => {
-    if (!optionsUrl) {
-      setDebouncedSearch('');
-      setRemoteOptions([]);
-      setRemoteError(null);
-      setRemoteLoading(false);
-      setRemoteLoadingMore(false);
-      setRemoteHasMore(false);
-      return;
-    }
-    setDebouncedSearch(query.trim());
-  }, [optionsUrl]);
-
-  /** Debounced remote search param (skipped when not using `optionsUrl`). */
-  useEffect(() => {
-    if (!optionsUrl) return;
-    const id = window.setTimeout(() => setDebouncedSearch(query.trim()), searchDebounceMs);
-    return () => window.clearTimeout(id);
-  }, [query, searchDebounceMs, optionsUrl]);
-
-  useEffect(() => {
-    if (!optionsUrl) return;
-
-    searchGenerationRef.current += 1;
-    const gen = searchGenerationRef.current;
-
-    const ac = new AbortController();
-    let active = true;
-
-    setRemoteLoading(true);
-    setRemoteLoadingMore(false);
-    setRemoteError(null);
-
-    const ro = optionsRequestOptionsRef.current;
-    const params = {
-      ...(ro?.params ?? {}),
-      [searchParam]: debouncedSearch,
-      [offsetParam]: 0,
-      [limitParam]: optionsPageSize,
-    };
-
-    void (async () => {
-      const result = await apiRequest(optionsUrl, {
-        ...ro,
-        signal: ac.signal,
-        params,
-      });
-
-      if (!active || gen !== searchGenerationRef.current) return;
-
-      setRemoteLoading(false);
-
-      if (result.ok) {
-        const page = resolveRemotePage(result.data);
-        setRemoteOptions(page.options);
-        setRemoteHasMore(page.hasMore);
-        onOptionsSuccessRef.current?.(result);
-      } else if (result.name !== 'AbortError') {
-        setRemoteOptions([]);
-        setRemoteHasMore(false);
-        setRemoteError(result.message);
-        onOptionsApiErrorRef.current?.(result);
-      }
-    })();
-
-    return () => {
-      active = false;
-      ac.abort();
-    };
-  }, [
-    optionsUrl,
-    debouncedSearch,
-    searchParam,
-    offsetParam,
-    limitParam,
-    optionsPageSize,
-    resolveRemotePage,
-  ]);
-
   useEffect(() => {
     if (!isControlled || valueProp === undefined) return;
     setInternalValue(valueProp);
   }, [valueProp, isControlled]);
-
-  /** Keep the input text aligned with the selected label when closed or when options resolve (remote). */
-  useEffect(() => {
-    if (valueProp === undefined) return;
-    const list = optionsUrl ? remoteOptions : options;
-    const labelMatch = list.find((o) => o.value === valueProp)?.label;
-    if (!labelMatch) return;
-    if (open) return;
-    setQuery(labelMatch);
-  }, [valueProp, optionsUrl, options, remoteOptions, open]);
 
   useKeyboardShortcut(
     shortcutFocus,
@@ -425,21 +358,6 @@ export const SelectInput = ({
       preventDefault: true,
     }
   );
-
-  const effectiveOptions = useMemo(
-    () => (optionsUrl ? remoteOptions : options),
-    [optionsUrl, remoteOptions, options]
-  );
-
-  const filteredOptions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return effectiveOptions;
-    return effectiveOptions.filter(
-      (o) =>
-        o.label.toLowerCase().includes(q) ||
-        o.value.toLowerCase().includes(q)
-    );
-  }, [effectiveOptions, query]);
 
   const updateListPosition = useCallback(() => {
     const anchor = anchorRef.current;
@@ -477,21 +395,16 @@ export const SelectInput = ({
   useLayoutEffect(() => {
     if (!open || disabled) return;
     updateListPosition();
-  }, [
-    open,
-    disabled,
-    filteredOptions.length,
-    remoteLoading,
-    remoteLoadingMore,
-    remoteError,
-    updateListPosition,
-  ]);
+  }, [open, disabled, updateListPosition]);
 
   const selectOption = (opt: SelectOption) => {
     clearBlurClose();
+    clearSearchDebounce();
+    setIsSearching(false);
     setInternalValue(opt.value);
-    onChange?.(opt.value);
     setQuery(opt.label);
+    queryRef.current = opt.label;
+    onChange?.(opt.value);
     setOpen(false);
   };
 
@@ -504,6 +417,7 @@ export const SelectInput = ({
 
   const handleBlur = () => {
     setInputFocused(false);
+    flushSearchDebounce();
     blurCloseRef.current = setTimeout(() => {
       setOpen(false);
       blurCloseRef.current = null;
@@ -539,95 +453,25 @@ export const SelectInput = ({
       </span>
     ) : undefined;
 
-  const remoteMode = Boolean(optionsUrl);
-  const showOptionsSkeleton = remoteMode && remoteLoading && open;
-
-  const listPanelClassName =
-    listClassName ??
-    [
-      'z-[10000] box-border',
-      'rounded-2xl border border-gray-200 bg-white p-2 shadow-lg',
-      'min-h-0 min-w-0 overflow-y-auto overscroll-contain touch-pan-y',
-    ].join(' ');
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     setQuery(next);
-    if (!remoteMode) {
-      onChange?.(next);
-    }
-    const selectedOption = filteredOptions.find(
-      (o) => o.label.toLowerCase() === next.toLowerCase()
-    );
-    if (selectedOption) setInternalValue(selectedOption.value);
-    else if (!isControlled) setInternalValue('');
-  };
+    queryRef.current = next;
 
-  const listDropdown =
-    typeof document !== 'undefined' &&
-    open &&
-    !disabled &&
-    listCoords &&
-    createPortal(
-      <div
-        id={listId}
-        ref={listScrollRef}
-        role="listbox"
-        onScroll={handleListScroll}
-        style={{
-          position: 'fixed',
-          top: listCoords.top,
-          left: listCoords.left,
-          width: listCoords.width,
-          maxHeight: listCoords.maxHeight,
-        }}
-        className={listPanelClassName}
-      >
-        {listHeading && (
-          <p className="px-3 pt-1 pb-2 text-[10px] font-medium text-gray-400 uppercase tracking-wide">
-            {listHeading}
-          </p>
-        )}
-        {showOptionsSkeleton ? (
-          <div className="flex flex-col gap-2 px-2 py-3" aria-busy aria-label="Loading options">
-            <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
-            <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
-            <Skeleton variant="text" className="h-9 w-5/6 rounded-xl" animation="shimmer" />
-          </div>
-        ) : remoteError ? (
-          <p className="px-3 py-4 text-center text-sm text-red-500">{remoteError}</p>
-        ) : filteredOptions.length === 0 ? (
-          <p className="px-3 py-4 text-center text-sm text-gray-400">No matching options</p>
-        ) : (
-          <>
-            {filteredOptions.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={currentValue === opt.value}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => selectOption(opt)}
-                className="flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer select-none outline-none text-left text-gray-900 hover:bg-gray-50 focus-visible:bg-gray-50"
-              >
-                <span className="flex-1">{opt.label}</span>
-                {currentValue === opt.value && (
-                  <span className="shrink-0 text-gray-700">
-                    <CheckIcon />
-                  </span>
-                )}
-              </button>
-            ))}
-            {remoteMode && remoteLoadingMore && remoteHasMore && (
-              <div className="px-2 py-1.5" aria-busy aria-label="Loading more options">
-                <Skeleton variant="text" className="h-9 w-full rounded-xl" animation="shimmer" />
-              </div>
-            )}
-          </>
-        )}
-      </div>,
-      document.body
-    );
+    if (searchDebounceMs <= 0) {
+      setIsSearching(false);
+      onChangeRef.current?.(next);
+      return;
+    }
+
+    clearSearchDebounce();
+    setIsSearching(true);
+    searchDebounceRef.current = setTimeout(() => {
+      setIsSearching(false);
+      searchDebounceRef.current = null;
+      onChangeRef.current?.(queryRef.current);
+    }, searchDebounceMs);
+  };
 
   return (
     <div ref={anchorRef} className={className.trim() || undefined}>
@@ -658,7 +502,21 @@ export const SelectInput = ({
         rightElement={rightChrome}
       />
 
-      {listDropdown}
+      {open && !disabled && listCoords && (
+        <SelectInputListDropdown
+          listId={listId}
+          listScrollRef={listScrollRef}
+          coords={listCoords}
+          listPanelClassName={listClassName ?? DEFAULT_LIST_PANEL_CLASS}
+          listHeading={listHeading}
+          showOptionsSkeleton={(isLoading && open) || isSearching}
+          options={listOptions}
+          currentValue={currentValue}
+          isLoadingMore={isLoadingMore}
+          onScroll={handleListScroll}
+          onSelectOption={selectOption}
+        />
+      )}
     </div>
   );
 };

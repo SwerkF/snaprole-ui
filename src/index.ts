@@ -10,7 +10,19 @@ export type {
   InputType,
   InputSize,
 } from "./components/Input/Input";
-export { SelectInput, defaultParseSelectOptions } from "./components/Input/SelectInput";
+export type { InlineAutocompleteProps } from "./lib/inlineAutocomplete";
+export {
+  findPrefixSuggestion,
+  resolveInlineSuggestion,
+  getCompletionSuffix,
+  hasInlineAutocompleteConfig,
+} from "./lib/inlineAutocomplete";
+export { useInlineAutocomplete } from "./lib/useInlineAutocomplete";
+export {
+  SelectInput,
+  defaultParseSelectOptions,
+  defaultFilterSelectOption,
+} from "./components/Input/SelectInput";
 export type {
   SelectInputFocusShortcut,
   SelectInputProps,

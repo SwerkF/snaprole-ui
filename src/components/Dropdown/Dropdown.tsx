@@ -1,12 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Radix from '@radix-ui/react-dropdown-menu';
 import gsap from 'gsap';
-import {
-  apiRequest,
-  type RequestOptions,
-  type ApiResponse,
-  type ApiError,
-} from '../../lib/request';
+import { LoadingIcons, type LoadingIconType } from '../LoadingIcons/LoadingIcons';
 
 // ─── DropdownTrigger ────────────────────────────────────────────────────────
 // Use this (or any native element / React.forwardRef component) as the trigger prop.
@@ -57,21 +52,17 @@ export const DropdownLabel = ({ children, className = '' }: DropdownLabelProps) 
 
 // ─── DropdownItem ───────────────────────────────────────────────────────────
 
-export interface DropdownItemProps<TBody = unknown, TResponse = unknown> {
+export interface DropdownItemProps {
   children: React.ReactNode;
   icon?: React.ReactElement;
   rightElement?: React.ReactElement;
   destructive?: boolean;
   disabled?: boolean;
+  isLoading?: boolean;
+  loadingIconType?: LoadingIconType;
+  loadingIconSize?: number;
   onClick?: (e: Event) => void;
   className?: string;
-  /** URL passed to apiRequest. Omit to disable the request behavior. */
-  url?: string;
-  /** Every option apiRequest supports: method, body, headers, mergeHeaders,
-   *  timeout, signal, baseUrl, params, parseJson. */
-  requestOptions?: RequestOptions<TBody>;
-  onSuccess?: (res: ApiResponse<TResponse>) => void;
-  onApiError?: (err: ApiError) => void;
   onActionError?: (err: unknown) => void;
 }
 
@@ -81,29 +72,19 @@ export const DropdownItem = ({
   rightElement,
   destructive = false,
   disabled = false,
+  isLoading = false,
+  loadingIconType = 1,
+  loadingIconSize = 20,
   onClick,
   className = '',
-  url,
-  requestOptions,
-  onSuccess,
-  onApiError,
   onActionError,
 }: DropdownItemProps) => {
-  const [isLoading, setIsLoading] = useState<boolean>(false);
   const handleSelect = (e: Event) => {
     void (async () => {
-      setIsLoading(true);
       try {
         onClick?.(e);
-        if (url) {
-          const result = await apiRequest(url, requestOptions);
-          if (result.ok) onSuccess?.(result);
-          else onApiError?.(result);
-        }
       } catch (error: unknown) {
         onActionError?.(error);
-      } finally {
-        setIsLoading(false);
       }
     })();
   };
@@ -120,6 +101,7 @@ export const DropdownItem = ({
       {icon && <span className="shrink-0 text-current">{icon}</span>}
       <span className="flex-1">{children}</span>
       {rightElement && <span className="shrink-0 text-gray-400">{rightElement}</span>}
+      {isLoading && <LoadingIcons type={loadingIconType} size={loadingIconSize} />}
     </Radix.Item>
   );
 };

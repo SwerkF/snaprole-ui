@@ -1,6 +1,8 @@
 import React, { useState, useId } from 'react';
+import type { InlineAutocompleteProps } from '../../lib/inlineAutocomplete';
+import { useInlineAutocomplete } from '../../lib/useInlineAutocomplete';
 
-export type InputType = 'text' | 'email' | 'password';
+export type InputType = 'text' | 'email' | 'password' | 'phoneNumber' | 'creditCard';
 export type InputSize = 'sm' | 'md' | 'lg';
 
 const sizeConfig: Record<InputSize, {
@@ -60,7 +62,9 @@ const EyeOffIcon = () => (
 );
 
 export interface InputProps
-  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'> {
+  extends
+    Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'>,
+    InlineAutocompleteProps {
   label?: string;
   type?: InputType;
   size?: InputSize;
@@ -70,6 +74,8 @@ export interface InputProps
   /** Ref for the native `<input>` (e.g. programmatic focus from a parent). */
   inputRef?: React.Ref<HTMLInputElement>;
 }
+
+
 
 export const Input = ({
   label,
@@ -86,7 +92,13 @@ export const Input = ({
   onFocus,
   onBlur,
   onChange,
-  ...props
+  onKeyDown,
+  autocompleteSuggestions,
+  getAutocompleteSuggestion,
+  autocompleteSuggestion,
+  onAutocompleteComplete,
+  'aria-autocomplete': ariaAutocompleteProp,
+  ...restInputProps
 }: InputProps) => {
   const id = useId();
   const [focused, setFocused] = useState(false);
@@ -109,6 +121,35 @@ export const Input = ({
     : focused
       ? 'border-gray-400'
       : 'border-gray-200';
+
+  const autocompleteConfig: InlineAutocompleteProps = {
+    autocompleteSuggestions,
+    getAutocompleteSuggestion,
+    autocompleteSuggestion,
+    onAutocompleteComplete,
+  };
+
+  const { active: autocompleteActive, suffix, tryAcceptCompletion } = useInlineAutocomplete(
+    currentValue,
+    autocompleteConfig,
+    actualType !== 'password'
+  );
+
+  const inputTypography = `${s.inputText} ${label && isFloating ? s.inputPt : ''}`;
+
+  const applyCompletedValue = (
+    completed: string,
+    event: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    const input = event.currentTarget;
+    input.value = completed;
+    if (!isControlled) setInternalValue(completed);
+    onChange?.({
+      ...event,
+      target: input,
+      currentTarget: input,
+    } as unknown as React.ChangeEvent<HTMLInputElement>);
+  };
 
   return (
     <div className={className}>
@@ -135,14 +176,27 @@ export const Input = ({
               {label}
             </label>
           )}
+          {autocompleteActive && suffix && (
+            <div
+              aria-hidden
+              className={`absolute inset-0 z-0 w-full overflow-hidden whitespace-pre pointer-events-none font-semibold ${inputTypography}`}
+            >
+              <span className="invisible">{currentValue}</span>
+              <span className="text-gray-400">{suffix}</span>
+            </div>
+          )}
           <input
             id={id}
             type={actualType}
             placeholder={resolvedPlaceholder}
-            className={`absolute inset-0 w-full bg-transparent outline-none text-gray-900 font-semibold ${s.inputText} ${
-              label && isFloating ? s.inputPt : ''
-            }`}
+            className={`absolute inset-0 z-10 w-full bg-transparent outline-none text-gray-900 font-semibold ${inputTypography}`}
             value={isControlled ? value : internalValue}
+            {...restInputProps}
+            aria-autocomplete={
+              autocompleteActive && suffix
+                ? ariaAutocompleteProp ?? 'inline'
+                : ariaAutocompleteProp
+            }
             onFocus={(e) => {
               setFocused(true);
               onFocus?.(e);
@@ -155,7 +209,12 @@ export const Input = ({
               if (!isControlled) setInternalValue(e.target.value);
               onChange?.(e);
             }}
-            {...props}
+            onKeyDown={(e) => {
+              if (tryAcceptCompletion(e, (completed) => applyCompletedValue(completed, e))) {
+                return;
+              }
+              onKeyDown?.(e);
+            }}
             ref={inputRef}
           />
         </div>
